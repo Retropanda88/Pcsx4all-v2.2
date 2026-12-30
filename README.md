@@ -90,3 +90,7 @@ que te pertenezcan. PlayStation es una marca de Sony Interactive Entertainment;
 este proyecto no está afiliado ni respaldado por Sony.
 
 ![Captura de pcsx4all](screen.jpeg)
+
+## Descarga (Android)
+- **APK:** [pcsx4all.apk (v2.2-android)](https://github.com/Retropanda88/Pcsx4all-v2.2/releases/latest)
+- **Etiqueta:** `v2.2-android`

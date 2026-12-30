@@ -4,3 +4,9 @@
 *.d
 obj/
 libs/
+*.apk
+*.aab
+*.o
+*.d
+obj/
+libs/
