@@ -88,3 +88,5 @@ licencia solo permite uso **no comercial**.
 Este repositorio no incluye juegos ni BIOS. Usa solo copias de juegos y BIOS
 que te pertenezcan. PlayStation es una marca de Sony Interactive Entertainment;
 este proyecto no está afiliado ni respaldado por Sony.
+
+![Captura de pcsx4all](screen.jpeg)
