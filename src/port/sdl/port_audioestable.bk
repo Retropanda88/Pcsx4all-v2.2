@@ -1,0 +1,496 @@
+#include "port.h"
+#include "r3000a.h"
+#include "plugins.h"
+#include "profiler.h"
+#include <SDL.h>
+#include <cstring>
+
+enum {
+	DKEY_SELECT = 0,
+	DKEY_L3,
+	DKEY_R3,
+	DKEY_START,
+	DKEY_UP,
+	DKEY_RIGHT,
+	DKEY_DOWN,
+	DKEY_LEFT,
+	DKEY_L2,
+	DKEY_R2,
+	DKEY_L1,
+	DKEY_R1,
+	DKEY_TRIANGLE,
+	DKEY_CIRCLE,
+	DKEY_CROSS,
+	DKEY_SQUARE,
+
+	DKEY_TOTAL
+};
+
+int 			KEY_UP			=		SDLK_UP,
+			KEY_DOWN		=		SDLK_DOWN,
+			KEY_LEFT		=		SDLK_LEFT,
+			KEY_RIGHT		=		SDLK_RIGHT,
+			
+			KEY_SQUARE		=		SDLK_c,
+			KEY_CIRCLE		=		SDLK_b,
+			KEY_TRIANGLE		=		SDLK_d,
+			KEY_CROSS		=		SDLK_a,
+
+			KEY_START		=		SDLK_RETURN,
+			KEY_SELECT		=		SDLK_F11,
+			KEY_L1			=		SDLK_e,
+			KEY_L2			=		SDLK_7,
+			KEY_R1			=		SDLK_f,
+			KEY_R2			=		SDLK_8,
+			
+			KEY_SAVE		=		SDLK_ASTERISK,
+			KEY_LOAD		=		SDLK_HASH,
+			KEY_SHOWFPS		=		SDLK_0;
+
+int SOUND_BUFFER_SIZE = 1024;
+SDL_Surface	*screen=NULL;
+unsigned short *SCREEN=NULL;
+
+void DrawString(char *c,int column,Uint16 color);
+
+#ifdef DEBUG_FAST_MEMORY
+unsigned long long totalreads=0;
+unsigned long long totalreads_ok=0;
+unsigned long long totalreads_hw=0;
+unsigned long long totalreads_mh=0;
+unsigned long long totalwrites=0;
+unsigned long long totalwrites_ok=0;
+unsigned long long totalwrites_hw=0;
+unsigned long long totalwrites_mh=0;
+#endif
+#ifdef DEBUG_IO_CYCLE_COUNTER
+unsigned iocycle_saltado=0;
+unsigned iocycle_ok=0;
+#endif
+void pcsx4all_exit(void)
+{
+	if(SDL_MUSTLOCK(screen)) SDL_UnlockSurface(screen);
+#ifdef DEBUG_FAST_MEMORY
+	printf("READS TOTAL = %iK, OK=%iK (%.2f%%), HW=%iK (%.2f%%), MH=%iK (%.2f%%)\n",(unsigned)(totalreads/1000LL),(unsigned)(totalreads_ok/1000LL),(((double)totalreads_ok)*100.0)/((double)totalreads),(unsigned)(totalreads_hw/1000LL),(((double)totalreads_hw)*100.0)/((double)totalreads),(unsigned)(totalreads_mh/1000LL),(((double)totalreads_mh)*100.0)/((double)totalreads));
+	printf("WRITES TOTAL = %iK, OK=%iK (%.2f%%), HW=%iK (%.2f%%), MH=%iK (%.2f%%)\n",(unsigned)(totalwrites/1000LL),(unsigned)(totalwrites_ok/1000LL),(((double)totalwrites_ok)*100.0)/((double)totalwrites),(unsigned)(totalwrites_hw/1000LL),(((double)totalwrites_hw)*100.0)/((double)totalwrites),(unsigned)(totalwrites_mh/1000LL),(((double)totalwrites_mh)*100.0)/((double)totalwrites));
+#endif
+#ifdef DEBUG_IO_CYCLE_COUNTER
+	printf("IOCYCLE: %i/%i (%.2%%f)\n",iocycle_ok+iocycle_saltado,iocycle_ok, (((double)iocycle_ok)*100.0)/((double)(iocycle_ok+iocycle_saltado)));
+#endif
+	pcsx4all_prof_show();
+	dbg_print_analysis();
+	ReleasePlugins();
+	psxShutdown();
+	SDL_Quit();
+	exit(0);
+}
+
+static unsigned short pad1=0xffff;
+static unsigned short pad2=0xffff;
+
+char fpstext[24];
+#ifdef gpu_unai
+extern bool show_fps;
+#else
+bool show_fps;
+#endif
+static int autosavestate=0;
+
+void pad_update(void){
+	SDL_Event event;
+	int key = 0;
+	while(SDL_PollEvent(&event)){
+		key = event.key.keysym.sym;
+		switch(event.type){
+			case SDL_QUIT:
+				if (autosavestate) {	
+					toExit=1;
+					toSaveState=1;
+				}else
+				pcsx4all_exit();
+				break;
+			case SDL_KEYDOWN:
+				if (key == KEY_UP)			pad1 &= ~(1 << DKEY_UP);
+				if (key == KEY_DOWN)		pad1 &= ~(1 << DKEY_DOWN);
+				if (key == KEY_LEFT)		pad1 &= ~(1 << DKEY_LEFT);
+				if (key == KEY_RIGHT)		pad1 &= ~(1 << DKEY_RIGHT);
+
+				if (key == KEY_SQUARE)		pad1 &= ~(1 << DKEY_SQUARE);
+				if (key == KEY_CIRCLE)		pad1 &= ~(1 << DKEY_CIRCLE);
+				if (key == KEY_TRIANGLE)	pad1 &= ~(1 << DKEY_TRIANGLE);
+				if (key == KEY_CROSS)		pad1 &= ~(1 << DKEY_CROSS);
+
+				if (key == KEY_L1)			pad1 &= ~(1 << DKEY_L1);
+				if (key == KEY_L2)			pad1 &= ~(1 << DKEY_L2);
+				if (key == KEY_R1)			pad1 &= ~(1 << DKEY_R1);
+				if (key == KEY_R2)			pad1 &= ~(1 << DKEY_R2);
+
+				if (key == KEY_START)		pad1 &= ~(1 << DKEY_START);
+				if (key == KEY_SELECT)		pad1 &= ~(1 << DKEY_SELECT);
+			
+				if (key == KEY_SHOWFPS)		show_fps=!show_fps;
+
+				if (key == KEY_LOAD)	 	if ((!toLoadState)&&(!toSaveState)) 	toLoadState=1;
+				if (key == KEY_SAVE)	 	if ((!toLoadState)&&(!toSaveState))		toSaveState=1;
+
+				if (key == SDLK_ESCAPE)		pcsx4all_exit();
+				break;
+			
+			case SDL_KEYUP:
+				if (key == KEY_UP)			pad1 |= (1 << DKEY_UP);
+				if (key == KEY_DOWN)		pad1 |= (1 << DKEY_DOWN);
+				if (key == KEY_LEFT)		pad1 |= (1 << DKEY_LEFT);
+				if (key == KEY_RIGHT)		pad1 |= (1 << DKEY_RIGHT);
+
+				if (key == KEY_SQUARE)		pad1 |= (1 << DKEY_SQUARE);
+				if (key == KEY_CIRCLE)		pad1 |= (1 << DKEY_CIRCLE);
+				if (key == KEY_TRIANGLE)	pad1 |= (1 << DKEY_TRIANGLE);
+				if (key == KEY_CROSS)		pad1 |= (1 << DKEY_CROSS);
+
+				if (key == KEY_L1)			pad1 |= (1 << DKEY_L1);
+				if (key == KEY_L2)			pad1 |= (1 << DKEY_L2);
+				if (key == KEY_R1)			pad1 |= (1 << DKEY_R1);
+				if (key == KEY_R2)			pad1 |= (1 << DKEY_R2);
+
+				if (key == KEY_START)		pad1 |= (1 << DKEY_START);
+				if (key == KEY_SELECT)		pad1 |= (1 << DKEY_SELECT);
+				break;
+				
+			default: break;
+			}
+		}
+	}
+
+unsigned short pad_read(int num)
+{
+	if (num==0) return pad1; else return pad2;
+}
+
+/* ---------- Audio sin cortes (anillo 8192 dwords) ---------- */
+
+#define AUDIO_RING_CAP  8192u
+#define AUDIO_RING_MASK (AUDIO_RING_CAP - 1u)
+#define AUDIO_PREFILL   1024u
+
+static unsigned *sound_buffer = NULL;
+static volatile unsigned sound_wptr = 0;
+static volatile unsigned sound_rptr = 0;
+static int sound_initted = 0;
+static volatile int sound_running = 0;
+
+static void sound_mix(void *unused, Uint8 *stream, int len) {
+	(void)unused;
+	if (!stream || len <= 0) return;
+
+	if (!sound_running || !sound_buffer) {
+		memset(stream, 0, (size_t)len);
+		return;
+	}
+
+	unsigned *dest = (unsigned *)stream;
+	unsigned count = (unsigned)(len / 4);
+	unsigned avail = (sound_wptr - sound_rptr) & AUDIO_RING_MASK;
+
+	/* Evita micro-cortes si el búfer apenas acaba de arrancar */
+	if (avail < (count / 2u)) {
+		memset(stream, 0, (size_t)len);
+		return;
+	}
+
+	unsigned i = 0;
+	while (i < count && sound_rptr != sound_wptr) {
+		dest[i++] = sound_buffer[sound_rptr];
+		sound_rptr = (sound_rptr + 1u) & AUDIO_RING_MASK;
+	}
+	if (i < count) {
+		memset(dest + i, 0, (count - i) * 4u);
+	}
+}
+
+void sound_init(void) {
+#ifndef spu_null
+	if (sound_initted) return;
+	sound_initted = 1;
+
+	SDL_AudioSpec fmt;
+	SDL_AudioSpec obt;
+	memset(&fmt, 0, sizeof(fmt));
+	memset(&obt, 0, sizeof(obt));
+
+	fmt.format = AUDIO_S16;
+	fmt.channels = 1;
+#ifdef spu_franxis
+	fmt.freq = 22050;
+	fmt.samples = 1024;
+#else
+	fmt.freq = 44100;
+	fmt.samples = 1024;
+#endif
+	fmt.callback = sound_mix;
+	fmt.userdata = NULL;
+
+	sound_wptr = 0;
+	sound_rptr = 0;
+	sound_running = 0;
+
+	if (!sound_buffer)
+		sound_buffer = (unsigned *)calloc(AUDIO_RING_CAP, sizeof(unsigned));
+
+	if (SDL_OpenAudio(&fmt, &obt) < 0) {
+		sound_initted = 0;
+		return;
+	}
+	SDL_PauseAudio(0);
+#endif
+}
+
+void sound_close(void) {
+#ifndef spu_null
+	sound_running = 0;
+	if (!sound_initted) return;
+	sound_initted = 0;
+
+	SDL_PauseAudio(1);
+	SDL_CloseAudio();
+
+	SDL_LockAudio();
+	if (sound_buffer) {
+		free(sound_buffer);
+		sound_buffer = NULL;
+	}
+	sound_wptr = 0;
+	sound_rptr = 0;
+	SDL_UnlockAudio();
+#endif
+}
+
+unsigned long sound_get(void) {
+#ifndef spu_null
+	if (!sound_initted || !sound_buffer) return 24193;
+	SDL_LockAudio();
+	unsigned used = (sound_wptr - sound_rptr) & AUDIO_RING_MASK;
+	SDL_UnlockAudio();
+	/* Pide más datos solo si hay margen libre en el anillo */
+	return (used > (AUDIO_RING_CAP - 1536u)) ? 24193 : 0;
+#else
+	return 24193;
+#endif
+}
+
+void sound_set(unsigned char* pSound, long lBytes) {
+#ifndef spu_null
+	if (!sound_initted || !sound_buffer || !pSound || lBytes <= 0) return;
+	if (lBytes > 65536) return;
+
+	const unsigned *orig = (const unsigned *)pSound;
+	unsigned count = (unsigned)(lBytes / 4);
+
+	SDL_LockAudio();
+	unsigned used = (sound_wptr - sound_rptr) & AUDIO_RING_MASK;
+	unsigned free_space = (AUDIO_RING_CAP - 1u) - used;
+
+	/* Si el productor adelanta demasiado al consumidor, descarta lo más viejo */
+	if (count > free_space) {
+		unsigned drop = count - free_space;
+		if (drop > used) drop = used;
+		sound_rptr = (sound_rptr + drop) & AUDIO_RING_MASK;
+	}
+
+	for (unsigned i = 0; i < count; i++) {
+		sound_buffer[sound_wptr] = orig[i];
+		sound_wptr = (sound_wptr + 1u) & AUDIO_RING_MASK;
+	}
+
+	if (!sound_running) {
+		used = (sound_wptr - sound_rptr) & AUDIO_RING_MASK;
+		if (used >= AUDIO_PREFILL) sound_running = 1;
+	}
+	SDL_UnlockAudio();
+#endif
+}
+
+void video_flip(void)
+{
+	if (show_fps) DrawString(fpstext,0,0);
+	SDL_Flip(screen);
+}
+
+void video_set(unsigned short* pVideo,unsigned int width,unsigned int height)
+{
+	int y;
+	unsigned short *ptr=(unsigned short *)SCREEN;
+	int w=(width>320?320:width);
+	int h=(height>240?240:height);
+	for (y=0;y<h;y++)
+	{
+		memcpy (ptr,pVideo,w*2);
+		ptr+=320;
+		pVideo+=width;
+	}
+	video_flip();
+}
+
+void video_clear(void)
+{
+	memset(screen->pixels, 0, screen->pitch*screen->h);
+}
+
+char savename[256];
+extern int frontend_run(void);
+
+int main (int argc, char **argv)
+{
+	char filename[256];
+	const char *cdrfilename=GetIsoFile();
+
+	filename[0] = '\0';
+	savename[0] = '\0';
+	
+	Config.Xa=1;
+	Config.Sio=0;
+	Config.Mdec=0;
+	Config.PsxAuto=1;
+	Config.PsxType=0;
+	Config.Cdda=1;
+	Config.HLE=1;
+#ifdef ANDROID
+	Config.Cpu=0;
+#else
+	Config.Cpu=1;
+#endif
+	Config.SpuIrq=0;
+	Config.RCntFix=0;
+	Config.VSyncWA=0;
+
+	#ifdef spu_dfxsound
+	{
+	extern int iDisStereo; iDisStereo=1;
+	extern int iUseInterpolation; iUseInterpolation=0;
+	extern int iUseReverb; iUseReverb=0;
+	}
+	#endif
+	
+	#ifdef gpu_dfxvideo
+	extern int UseFrameLimit; UseFrameLimit=1;
+	extern int UseFrameSkip; UseFrameSkip=0;
+	extern int iFrameLimit; iFrameLimit=2;
+	extern float fFrameRate; fFrameRate=200.0f;
+	extern int iUseDither; iUseDither=0;
+	extern int iUseFixes; iUseFixes=1;
+	extern uint32_t dwCfgFixes; dwCfgFixes=32;
+	#endif
+
+	#ifdef gpu_drhell
+	extern unsigned int autoFrameSkip; autoFrameSkip=1;
+	extern signed int framesToSkip; framesToSkip=0;
+	#endif
+	
+	#ifdef gpu_unai
+	extern int skipCount; skipCount=2;
+	extern bool enableAbbeyHack; enableAbbeyHack=false;
+	extern int linesInterlace_user; linesInterlace_user=0;
+	#endif
+	
+	SetIsoFile("isos/rom.bin");
+	
+	SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_NOPARACHUTE);
+	
+	frontend_run();
+	
+	atexit(SDL_Quit);
+	screen = SDL_SetVideoMode(320, 240, 16, SDL_HWSURFACE);
+	if(screen == NULL) { puts("NO Set VideoMode 320x240x16"); exit(0); }
+	if(SDL_MUSTLOCK(screen)) SDL_LockSurface(screen);
+	SDL_WM_SetCaption("pcsx4all - SDL Version", "pcsx4all");
+	
+	SCREEN=(unsigned short*)screen->pixels;
+	if (psxInit() == -1) {
+		printf("PSX emulator couldn't be initialized.\n");
+		pcsx4all_exit();
+	}
+
+	if (LoadPlugins() == -1) {
+		printf("Failed loading plugins.\n");
+		pcsx4all_exit();
+	}
+
+	psxReset();	
+
+	if (cdrfilename[0]!='\0') { if (CheckCdrom() == -1) { printf("Failed checking ISO image.\n"); SetIsoFile(NULL); }
+	else { if (LoadCdrom() == -1) { printf("Failed loading ISO image.\n"); SetIsoFile(NULL); } } }
+	if (filename[0]!='\0') { if (Load(filename) == -1) { printf("Failed loading executable.\n"); filename[0]='\0'; } }
+	if (cdrfilename[0]!='\0') { printf("Running ISO image: %s.\n",cdrfilename); }
+	if (filename[0]!='\0') { printf("Running executable: %s.\n",filename); }
+	if ((cdrfilename[0]=='\0') && (filename[0]=='\0') && (Config.HLE==0)) { printf("Running BIOS.\n"); }
+
+	if ((cdrfilename[0]!='\0') || (filename[0]!='\0') || (Config.HLE==0))
+	{
+		if (savename[0]) SaveState_filename=(char*)&savename;
+#ifdef DEBUG_PCSX4ALL
+		if (savename[0]) LoadState(savename);
+#else
+		if ((autosavestate) && (savename[0])) LoadState(savename);
+#endif
+		pcsx4all_prof_start(PCSX4ALL_PROF_CPU);
+		psxCpu->Execute();
+		pcsx4all_prof_end(PCSX4ALL_PROF_CPU);
+	}
+
+	pcsx4all_exit();
+	return 0;
+}
+
+unsigned get_ticks(void)
+{
+	return clock();
+}
+
+void wait_ticks(unsigned s)
+{
+	SDL_Delay(s/1000000);
+}
+
+#include "font.h"
+
+void DisplayChar ( Uint8 c, int x, Uint16 col)
+{
+    int line = (((c & 0x7f) - 32) >> 4) * font_height;
+    int offset = (((c & 0x7f) - 32) & 15) * font_width;
+    if (1)
+    {
+		int h, w, rws;
+		Uint16 *s = (Uint16*)(screen->pixels)+x*font_width;
+		rws = 320;
+		for (h = 0; h < font_height; h++, line++,
+			s += rws - font_width)
+		{
+			for (w = 0; w < font_width; w++, s++)
+			{
+				Uint8 p = font [line][offset + w];
+				
+				if (p == '#') *s=0xFFFF;
+				if (p == '.') *s=0x00;
+			}
+		}
+    }
+}
+
+void DrawString(char *c,int column,Uint16 color){
+	int x = strlen(c);
+	for(int i=0;i<x;i++){
+		DisplayChar ( c[i], i+column*256,color);
+	}
+}
+
+void port_printf(int x,int y,char *text)
+{
+	strcpy(fpstext,text);
+}
+
+void port_sync(void)
+{
+}
+
+void port_mute(void)
+{
+}

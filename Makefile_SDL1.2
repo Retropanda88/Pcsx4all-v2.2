@@ -1,0 +1,118 @@
+# ==============================================================================
+# Makefile para pcsx4all_android (SDL 1.2 / C4droid - aarch64)
+# ==============================================================================
+# Uso rápido:
+#   make          -> crea directorios obj/ y compila $(TARGET)
+#   make rebuild  -> limpia y recompila desde cero (ideal tras editar port.cpp)
+#   make clean    -> elimina objetos intermedios y el binario
+# ==============================================================================
+
+# --- Salida y puerto de plataforma ---
+TARGET = pcsx4all_android
+PORT   = sdl
+
+# --- Plugins y núcleos seleccionables ---
+# GPU: gpu_drhell es el predeterminado estable; si falla o quieres probar,
+#      puedes cambiar a gpu_unai (recuerda hacer "make clean" al cambiar).
+#GPU         = gpu_unai
+GPU         = gpu_drhell
+SPU         = spu_franxis
+INTERPRETER = interpreter_new
+GTE         = gte_new
+
+# --- Herramientas de compilación ---
+CC  = gcc
+CXX = g++
+MD  = mkdir -p
+RM  = rm -rf
+
+# --- Rutas por defecto de BIOS y Memory Cards (escapadas para -D) ---
+BIOS_FILE = \"scph1001.bin\"
+MCD1_FILE = \"mcd001.mcr\"
+MCD2_FILE = \"mcd002.mcr\"
+
+# --- Ruta de librerías SDL 1.2 en el toolchain de Android (C4droid) ---
+SDL_LIB_DIR = /data/user/0/com.n0n3m4.droidc/files/gcc/aarch64-linux-android/lib
+
+# --- Flags comunes de C y C++ ---
+# -O2 / -ffast-math / -fomit-frame-pointer: optimización para ARM64.
+# -fsigned-char: evita problemas de signo en buffers/audio/texto.
+# -D$(GPU) / -D$(SPU) / -D$(INTERPRETER) / -D$(GTE): activan el plugin elegido.
+# -DXA_HACK / -DNO_MEM_HACKS: compatibilidad en builds móviles.
+CFLAGS = -O2 -ffast-math -fomit-frame-pointer -fsigned-char \
+	-Wall -Wno-sign-compare -Wunused -Wpointer-arith \
+	-Isrc -Isrc/zlib -Isrc/spu/$(SPU) -D$(SPU) \
+	-Isrc/gpu/$(GPU) -D$(GPU) -D$(INTERPRETER) -D$(GTE) \
+	-Isrc/port/$(PORT) -Isrc/gte/$(GTE) \
+	-DXA_HACK -DBIOS_FILE=$(BIOS_FILE) -DMCD1_FILE=$(MCD1_FILE) -DMCD2_FILE=$(MCD2_FILE) \
+	-DINLINE="static inline" -DNO_MEM_HACKS \
+	-Dwiz_malloc=malloc -Dwiz_free=free
+
+# Flags exclusivos de C++: sin RTTI, permisivo con código legacy y narrowing.
+CXXFLAGS = $(CFLAGS) -fno-rtti -fpermissive -Wno-narrowing
+
+# --- Enlazado (orden importa: SDLmain antes de SDL, math y zlib al final) ---
+LDFLAGS = -L$(SDL_LIB_DIR) -lSDLmain -lSDL -lm -lz
+
+# --- Árbol de carpetas para objetos (.o) espejo de src/ ---
+OBJDIRS = \
+	obj obj/gpu obj/gpu/$(GPU) \
+	obj/spu obj/spu/$(SPU) \
+	obj/interpreter obj/interpreter/$(INTERPRETER) \
+	obj/zlib obj/port obj/port/$(PORT) \
+	obj/gte obj/gte/$(GTE)
+
+# --- Objetos compilados que forman el ejecutable ---
+OBJS = \
+	obj/r3000a.o obj/misc.o obj/plugins.o obj/psxmem.o obj/psxhw.o \
+	obj/psxcounters.o obj/psxdma.o obj/psxbios.o obj/psxhle.o \
+	obj/interpreter/$(INTERPRETER)/psxinterpreter.o \
+	obj/gte/$(GTE)/gte.o obj/mdec.o obj/decode_xa.o obj/cdriso.o \
+	obj/cdrom.o obj/sio.o obj/pad.o \
+	obj/gpu/$(GPU)/gpu.o \
+	obj/spu/$(SPU)/spu.o \
+	obj/zlib/adler32.o obj/zlib/compress.o obj/zlib/crc32.o obj/zlib/gzio.o \
+	obj/zlib/uncompr.o obj/zlib/deflate.o obj/zlib/trees.o obj/zlib/zutil.o \
+	obj/zlib/inflate.o obj/zlib/infblock.o obj/zlib/infcodes.o obj/zlib/inftrees.o \
+	obj/zlib/inffast.o obj/zlib/infutil.o \
+	obj/port/$(PORT)/port.o \
+	obj/port/$(PORT)/frontend.o \
+	obj/profiler.o obj/debug.o
+
+# Variables del emulador en secciones propias, para reiniciarlas entre juegos.
+# Se hace con el enlazador (ld), porque C4droid no trae objcopy.
+EMU_LD = $(shell $(CXX) -print-prog-name=ld)
+EMU_OBJS = $(filter-out obj/port/% obj/zlib/%,$(OBJS))
+EMU_SCRIPT = SECTIONS { emu_data 0 : { *(.data .data.rel .data.rel.local) } emu_bss 0 : { *(.bss) *(COMMON) } }
+
+.PHONY: all maketree rebuild clean
+
+# Objetivo por defecto
+all: maketree $(TARGET)
+
+# Enlazado final del binario
+$(TARGET): $(OBJS)
+	@echo '$(EMU_SCRIPT)' > obj/emu.ld
+	$(EMU_LD) -r -T obj/emu.ld $(EMU_OBJS) -o obj/emu.o
+	$(CXX) obj/emu.o $(filter-out $(EMU_OBJS),$(OBJS)) $(LDFLAGS) -o $@
+
+obj/%.o: src/%.c
+	@echo Compiling $<...
+	$(CC) $(CFLAGS) -c $< -o $@
+
+obj/%.o: src/%.cpp
+	@echo Compiling $<...
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+# Crea la estructura de carpetas en obj/ sin duplicados
+$(sort $(OBJDIRS)):
+	$(MD) $@
+
+maketree: $(sort $(OBJDIRS))
+
+# Recompilación limpia (evita mezclar .o si cambias GPU/SPU o macros)
+rebuild: clean all
+
+# Limpieza de artefactos de compilación
+clean:
+	$(RM) obj $(TARGET)
